@@ -10,7 +10,7 @@ from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import instantiateVariableFont
 
 # The interface only uses these two. Google Sans starts at 400.
-WEIGHTS = {'SST-Light': 400, 'SST-Bold': 700}
+WEIGHTS = {'GoogleSans-Regular': (400, 'SST-Light'), 'GoogleSans-Bold': (700, 'SST-Bold')}
 
 
 def match_line_height(font, original):
@@ -33,12 +33,12 @@ def keep_characters(font, original):
 
 def main(source, originals, output):
     Path(output).mkdir(parents=True, exist_ok=True)
-    for name, weight in WEIGHTS.items():
-        original = TTFont(Path(originals) / f'{name}.otf')
+    for name, (weight, replaces) in WEIGHTS.items():
+        original = TTFont(Path(originals) / f'{replaces}.otf')
         font = instantiateVariableFont(TTFont(source), {'wght': weight, 'GRAD': 0, 'opsz': 18})
         match_line_height(font, original)
         keep_characters(font, original)
-        font.save(Path(output) / f'{name}.otf')
+        font.save(Path(output) / f'{name}.ttf')
         missing = sorted(set(original.getBestCmap()) - set(font.getBestCmap()))
         print(f'{name}: weight {weight}, {len(missing)} of {len(original.getBestCmap())} characters missing:',
               ''.join(map(chr, missing[:80])))

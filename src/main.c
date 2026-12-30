@@ -1,11 +1,13 @@
-/* Gives the PS5's React screens Catppuccin colours. Stays resident, because
+/* Gives the PS5's interface Catppuccin colors. Stays resident, because
  * SceShellUI starts over after rest mode and needs the script again. */
 #include "hook.h"
 #include "log.h"
 #include "process.h"
 #include "shellui_coord.h"
+#include "theme.h"
 
-#include <ctype.h>
+#include <ps5/kernel.h>
+
 #include <fcntl.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -13,7 +15,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
-#include <sys/mount.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -23,9 +24,8 @@
 #define CONFIG_FILE         DATA_DIR "/config"
 #define LOG_FILE            DATA_DIR "/log.txt"
 #define PID_FILE            DATA_DIR "/pid"
-#define THEME_CHOICE        "/data/ps5-theme/active"
-#define THEME_FILES         "/data/ps5-theme/stage/"
-#define THEME_WAIT_SECONDS  60
+#define DEFAULT_FLAVOR      "mocha"
+#define DEFAULT_ACCENT      "lavender"
 #define INSTALL_TRIES       60
 #define INSTALL_WAIT_US     500000
 #define TICK_US             250000
@@ -83,28 +83,34 @@ static int take_over(void) {
     return pwrite(fd, text, (size_t)length, 0) == length ? 0 : -1; /* fd stays open and holds the lock */
 }
 
-static int is_word(const char *text) {
-    if (!*text) return 0;
-    for (; *text; text++) {
-        if (!islower((unsigned char)*text) && !isdigit((unsigned char)*text)) return 0;
-    }
-    return 1;
-}
-
-/* The script, after a line that tells it the colours picked in CONFIG_FILE. */
-static char *build_script(size_t *size) {
-    char flavor[16] = "mocha", accent[16] = "lavender", line[96];
+/* The colors picked in CONFIG_FILE, which is made the first time. */
+static const struct flavor *read_config(int *accent) {
+    char flavor_name[16] = "", accent_name[16] = "";
     FILE *file = fopen(CONFIG_FILE, "r");
     if (file) {
-        if (fscanf(file, "%15s %15s", flavor, accent) != 2 || !is_word(flavor) || !is_word(accent)) {
-            log_line("%s should be a flavor and an accent, using mocha lavender", CONFIG_FILE);
-            strcpy(flavor, "mocha");
-            strcpy(accent, "lavender");
-        }
+        if (fscanf(file, "%15s %15s", flavor_name, accent_name) != 2) flavor_name[0] = 0;
         fclose(file);
+    } else if ((file = fopen(CONFIG_FILE, "w"))) {
+        fputs(DEFAULT_FLAVOR " " DEFAULT_ACCENT "\n", file);
+        fclose(file);
+        strcpy(flavor_name, DEFAULT_FLAVOR);
+        strcpy(accent_name, DEFAULT_ACCENT);
     }
-    log_line("colors: %s %s", flavor, accent);
-    size_t prefix = (size_t)snprintf(line, sizeof(line), "globalThis.__catppuccin=['%s','%s'];", flavor, accent);
+    const struct flavor *flavor = find_flavor(flavor_name);
+    *accent = find_color(accent_name);
+    if (!flavor || *accent < 0) {
+        notify("Catppuccin doesn't know the colors in " CONFIG_FILE ", using " DEFAULT_FLAVOR " " DEFAULT_ACCENT ".");
+        flavor = find_flavor(DEFAULT_FLAVOR);
+        *accent = find_color(DEFAULT_ACCENT);
+    }
+    log_line("colors: %s %s", flavor->name, COLOR_NAMES[*accent]);
+    return flavor;
+}
+
+/* The script, after a line that tells it the colors. */
+static char *build_script(const struct flavor *flavor, int accent, size_t *size) {
+    char line[96];
+    size_t prefix = (size_t)snprintf(line, sizeof(line), "globalThis.__catppuccin=['%s','%s'];", flavor->name, COLOR_NAMES[accent]);
     size_t length = (size_t)(theme_script_end - theme_script);
     char *script = malloc(prefix + length);
     if (!script) return NULL;
@@ -114,35 +120,22 @@ static char *build_script(size_t *size) {
     return script;
 }
 
-static int theme_chosen(void) {
-    char name[128] = "none";
-    FILE *file = fopen(THEME_CHOICE, "r");
-    if (!file) return 0;
-    if (fscanf(file, "%127s", name) != 1) strcpy(name, "none");
-    fclose(file);
-    return strcmp(name, "none") != 0;
-}
-
-static int theme_mounted(void) {
-    int count = getfsstat(NULL, 0, MNT_NOWAIT), found = 0;
-    size_t size = (size_t)(count > 0 ? count + 16 : 0) * sizeof(struct statfs);
-    struct statfs *mounts = size ? malloc(size) : NULL;
-    if (!mounts) return 0;
-    count = getfsstat(mounts, (long)size, MNT_NOWAIT);
-    for (int i = 0; i < count && !found; i++) found = strncmp(mounts[i].f_mntfromname, THEME_FILES, strlen(THEME_FILES)) == 0;
-    free(mounts);
-    return found;
-}
-
-/* SceShellUI restarts once at the start. ps5-theme's files are only read then
- * too, so let it put them in place first. */
-static void wait_for_theme(void) {
-    if (!theme_chosen()) return;
-    for (int i = 0; i < THEME_WAIT_SECONDS; i++) {
-        if (theme_mounted()) return;
-        sleep(1);
+/* The files of the look. SceShellUI only reads them when it starts, so they
+ * have to be there before it restarts for the script. */
+static void add_theme(const struct flavor *flavor, int accent) {
+    char id[THEME_ID_SIZE], firmware[16];
+    int is_new;
+    uint32_t version = kernel_get_fw_version();
+    snprintf(firmware, sizeof(firmware), "%x.%02x", version >> 24, version >> 16 & 255);
+    if (theme_make("", firmware, flavor, accent, id, &is_new) != 0) {
+        log_line("can't make the theme on %s", firmware);
+        notify("Catppuccin couldn't make its theme, so backgrounds and font stay Sony's.");
+    } else if (theme_apply(id, is_new) != 0) {
+        log_line("can't start ps5-theme");
+        notify("Catppuccin couldn't start ps5-theme, so backgrounds and font stay Sony's.");
+    } else {
+        log_line("%s %s", id, theme_wait(id) ? "is on" : "isn't on, or not the chosen theme");
     }
-    log_line("ps5-theme didn't apply its theme, going on without it");
 }
 
 static int install_at(pid_t shell, uintptr_t slot, const char *script, size_t size) {
@@ -193,10 +186,13 @@ int main(void) {
         notify("Catppuccin can't replace the copy that is running. Restart the console.");
         return 1;
     }
+    signal(SIGPIPE, SIG_IGN);
+    int accent;
+    const struct flavor *flavor = read_config(&accent);
     size_t size;
-    char *script = build_script(&size);
+    char *script = build_script(flavor, accent, &size);
     if (!script) return 1;
-    wait_for_theme();
+    add_theme(flavor, accent);
 
     pid_t shell = process_find(SHELL);
     if (shell <= 0 || install(shell, script, size) != 0) {
