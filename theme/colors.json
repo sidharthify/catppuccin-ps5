@@ -1,0 +1,30 @@
+{
+  "accent": [
+    "activity-indicator.circular", "activity-indicator.linear", "button.fill.focused",
+    "button.indicator.accent.active.enabled", "button.indicator.accent.running.enabled",
+    "checkbox.icon", "checkbox.overlay.icon", "focus", "progress-indicator.accent.active", "progress-indicator.accent.running",
+    "radio-button.icon", "radio-button.overlay.icon", "slider.accent", "slider.thumb",
+    "switch.thumb.selected", "switch.track.selected", "tab.label.selected", "tag.bright.fill"
+  ],
+  "text": [
+    "button.fill.enabled", "button.indicator.track.enabled", "button.label.enabled", "button.overlay.label",
+    "checkbox.fill", "checkbox.overlay.stroke", "checkbox.stroke", "dialog.body", "dialog.header",
+    "form.alt.label", "form.dropdown.icon", "form.label", "form.stroke", "icon", "key-guide.label",
+    "key-guide.overlay.label", "key-guide.tooltip.label", "list", "menu.label", "progress-indicator.stop-icon",
+    "progress-indicator.track", "radio-button.overlay.stroke", "scrollbar", "separator", "slider.track",
+    "switch.thumb.unselected", "switch.track.unselected", "tab.label.enabled", "tab.label.unselected",
+    "tag.dark.label", "tag.line", "text", "tooltip.dark.label", "tooltip.fill"
+  ],
+  "overlay2": ["button.indicator.track.focused"],
+  "surface1": ["base-mat.area", "button.overlay.fill"],
+  "surface0": ["menu.fill", "tooltip.error.fill"],
+  "base": ["background", "dialog.fill", "form.fill", "radio-button.overlay.fill"],
+  "mantle": ["key-guide.overlay.fill", "key-guide.tooltip.fill"],
+  "crust": [
+    "base-mat.overlay", "button.indicator.accent.active.focused", "button.indicator.accent.running.focused", "button.label.focused", "checkbox.overlay.fill",
+    "switch.icon.selected", "tag.bright.label", "tag.dark.fill", "tooltip.attention.label", "tooltip.dark.fill", "tooltip.label"
+  ],
+  "red": ["button.indicator.accent.error.enabled", "progress-indicator.accent.error", "tooltip.error.label", "tooltip.error.stroke"],
+  "yellow": ["tag.upsell"],
+  "blue": ["tooltip.attention.fill"]
+}
