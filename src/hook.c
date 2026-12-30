@@ -61,10 +61,6 @@ static uintptr_t hermes_base(pid_t shell) {
     return kernel_dynlib_mapbase_addr(shell, handle);
 }
 
-int hook_ready(pid_t shell) {
-    return hermes_base(shell) != 0;
-}
-
 static int read_module(pid_t shell, uintptr_t base, uint8_t **out, size_t *size, size_t *code_size) {
     *size = *code_size = 0;
     for (; *size < HERMES_MAX; *size += SMALL_PAGE) {
@@ -85,22 +81,38 @@ static int read_module(pid_t shell, uintptr_t base, uint8_t **out, size_t *size,
     return 0;
 }
 
-/* Where the vtable holds evaluateJavaScript, right before the two others. */
-static uintptr_t find_slot(pid_t shell) {
-    uintptr_t base = hermes_base(shell), slot = 0;
+/* The vtable holds evaluateJavaScript right before the two others. Its place
+ * is the same distance from the start of the module in every SceShellUI. */
+static uintptr_t search_slot(pid_t shell, uintptr_t base) {
+    uintptr_t distance = 0;
     uint8_t *data;
     size_t size, code_size;
-    if (!base || read_module(shell, base, &data, &size, &code_size) != 0) return 0;
+    if (read_module(shell, base, &data, &size, &code_size) != 0) return 0;
     intptr_t evaluate = find(data, code_size, &EVALUATE), prepare = find(data, code_size, &PREPARE);
     intptr_t prepared = find(data, code_size, &EVALUATE_PREPARED);
     if (evaluate >= 0 && prepare >= 0 && prepared >= 0) {
         uint64_t neighbours[2] = {base + (uintptr_t)prepare, base + (uintptr_t)prepared};
         for (size_t at = code_size + 8; at + sizeof(neighbours) <= size; at += 8) {
-            if (memcmp(data + at, neighbours, sizeof(neighbours)) == 0) slot = base + at - 8;
+            if (memcmp(data + at, neighbours, sizeof(neighbours)) == 0) distance = at - 8;
         }
     }
     free(data);
-    return slot;
+    return distance;
+}
+
+/* Before the module is ready the slot holds nothing, or an address that is
+ * still counted from the start of the module. */
+uintptr_t hook_find(pid_t shell) {
+    static uintptr_t distance;
+    uintptr_t base = hermes_base(shell);
+    uint64_t current;
+    if (!base) return 0;
+    if (!distance && process_attach(shell) == 0) {
+        distance = search_slot(shell, base);
+        process_detach(shell);
+    }
+    if (!distance || process_read(shell, base + distance, &current, sizeof(current)) != 0 || current < HERMES_MAX) return 0;
+    return base + distance;
 }
 
 /* A cave left by an earlier copy is skipped, not chained to. */
@@ -120,12 +132,14 @@ static int write_slot(pid_t shell, uintptr_t slot, uint64_t value) {
     return rc;
 }
 
-int hook_install(pid_t shell, const char *script, size_t script_size) {
+int hook_install(pid_t shell, uintptr_t slot, const char *script, size_t script_size) {
     const size_t code_size = (size_t)(cave_image_end - cave_image);
     const size_t size = (code_size + script_size + PAGE - 1) & ~(size_t)(PAGE - 1);
     uint64_t current = 0;
-    uintptr_t slot = find_slot(shell);
-    if (!slot || process_read(shell, slot, &current, sizeof(current)) != 0 || !current) return -1;
+    if (process_read(shell, slot, &current, sizeof(current)) != 0 || !current) {
+        log_line("can't read SceShellUI %d", shell);
+        return -1;
+    }
     uintptr_t base = process_map(shell, size);
     uint8_t *image = calloc(1, size);
     if (!base || !image) {

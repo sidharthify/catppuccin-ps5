@@ -145,22 +145,29 @@ static void wait_for_theme(void) {
     log_line("ps5-theme didn't apply its theme, going on without it");
 }
 
-static int try_install(pid_t shell, const char *script, size_t size) {
+static int install_at(pid_t shell, uintptr_t slot, const char *script, size_t size) {
     int lock = shellui_coord_attach_lock(10000);
     int rc = process_attach(shell);
     if (rc == 0) {
-        rc = hook_install(shell, script, size);
+        rc = hook_install(shell, slot, script, size);
         process_detach(shell);
+    } else {
+        log_line("can't attach to SceShellUI %d", shell);
     }
     shellui_coord_attach_unlock(lock);
     return rc;
 }
 
-/* Hermes shows up in a starting SceShellUI before it is ready to be hooked. */
+/* Hermes takes a while to be ready in a starting SceShellUI. Stopping it over
+ * and over to look can crash it. The first search happens in the one that is
+ * already up, so new ones are only stopped for the change itself. */
 static int install(pid_t shell, const char *script, size_t size) {
     for (int i = 0; i < INSTALL_TRIES; i++) {
         if (process_find(SHELL) != shell) return -1; /* the next one gets it */
-        if (hook_ready(shell) && try_install(shell, script, size) == 0) return 0;
+        int lock = shellui_coord_attach_lock(10000);
+        uintptr_t slot = hook_find(shell);
+        shellui_coord_attach_unlock(lock);
+        if (slot) return install_at(shell, slot, script, size);
         usleep(INSTALL_WAIT_US);
     }
     log_line("can't hook SceShellUI %d, this firmware may not be supported", shell);
